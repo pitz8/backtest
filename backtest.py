@@ -496,6 +496,32 @@ def score_signal(
 # ─────────────────────────────────────────────────────────────────────────────
 # TP / SL computation (direction-aware)
 # ─────────────────────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# Intra-candle hit helpers
+# ─────────────────────────────────────────────────────────────────────────────
+def _sl_hit(trade: "Trade", high: float, low: float) -> bool:
+    """True if the candle's high/low range touched the SL level."""
+    if trade.direction == TradeDirection.LONG:
+        return low <= trade.sl_price
+    return high >= trade.sl_price
+
+
+def _tp_hit(trade: "Trade", high: float, low: float) -> bool:
+    """True if the candle's high/low range touched the TP level."""
+    if trade.direction == TradeDirection.LONG:
+        return high >= trade.tp_price
+    return low <= trade.tp_price
+
+
+def _ptp_hit(trade: "Trade", high: float, low: float) -> bool:
+    """True if the candle's high/low range touched the partial TP level."""
+    if trade.partial_tp_price is None:
+        return False
+    if trade.direction == TradeDirection.LONG:
+        return high >= trade.partial_tp_price
+    return low <= trade.partial_tp_price
+
+
 def compute_tp_sl(
     entry: float,
     direction: TradeDirection,
@@ -557,34 +583,47 @@ def run_backtest(
             continue
 
         # ── Manage open trades ──────────────────────────────────────────────
+        # Uses candle HIGH and LOW to determine if TP/SL was touched intra-candle.
+        # Both high and low are checked — price is considered to have traversed
+        # the full high→low range within the candle.
         still_open: List[Trade] = []
         for trade in open_trades:
             closed = False
 
-            # Partial TP
-            if not trade.partial_tp_executed and trade.partial_tp_price is not None:
-                ptp = trade.partial_tp_price
-                if ((trade.direction == TradeDirection.LONG  and high >= ptp) or
-                    (trade.direction == TradeDirection.SHORT and low  <= ptp)):
-                    partial_size = trade.size_eth * (trade.partial_tp_pct / 100)
-                    trade.partial_tp_executed = True
-                    trade.partial_exit_price  = ptp
-                    trade.partial_exit_time   = ts
-                    trade.remaining_size_eth  = trade.size_eth - partial_size
-                    if trade.move_sl_to_entry:
-                        trade.sl_price = trade.entry_price
+            # ── Step 1: check partial TP ─────────────────────────────────────
+            # Partial TP level is always closer to entry than full TP, so it
+            # can only be hit before (or instead of) the full TP.
+            if not trade.partial_tp_executed and _ptp_hit(trade, high, low):
+                partial_size = trade.size_eth * (trade.partial_tp_pct / 100)
+                trade.partial_tp_executed = True
+                trade.partial_exit_price  = trade.partial_tp_price
+                trade.partial_exit_time   = ts
+                trade.remaining_size_eth  = trade.size_eth - partial_size
+                if trade.move_sl_to_entry:
+                    # Move SL to breakeven — then re-check SL with new level
+                    trade.sl_price = trade.entry_price
 
-            # SL
-            if ((trade.direction == TradeDirection.LONG  and low  <= trade.sl_price) or
-                (trade.direction == TradeDirection.SHORT and high >= trade.sl_price)):
+            sl_hit = _sl_hit(trade, high, low)
+            tp_hit = _tp_hit(trade, high, low)
+
+            # ── Step 2: intra-candle SL vs TP ordering ───────────────────────
+            # When a single candle touches both SL and TP we cannot know which
+            # happened first without tick data. We use the conservative approach:
+            #   • Assume adverse move happens before the favourable move.
+            #   • For LONG: low hit before high  → SL takes priority.
+            #   • For SHORT: high hit before low → SL takes priority.
+            # This avoids look-ahead optimism in backtests.
+            if sl_hit and tp_hit:
                 trade.close(trade.sl_price, ts, TradeStatus.CLOSED_SL)
                 cumulative_pnl += trade.pnl_usd
                 trades.append(trade)
                 closed = True
-
-            # TP
-            elif ((trade.direction == TradeDirection.LONG  and high >= trade.tp_price) or
-                  (trade.direction == TradeDirection.SHORT and low  <= trade.tp_price)):
+            elif sl_hit:
+                trade.close(trade.sl_price, ts, TradeStatus.CLOSED_SL)
+                cumulative_pnl += trade.pnl_usd
+                trades.append(trade)
+                closed = True
+            elif tp_hit:
                 status = (TradeStatus.CLOSED_PARTIAL_TP
                           if trade.partial_tp_executed else TradeStatus.CLOSED_TP)
                 trade.close(trade.tp_price, ts, status)

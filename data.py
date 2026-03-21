@@ -15,8 +15,11 @@ ASSET_PROFILES = {
     "SOL/USDT": {"start_price": 100.0,  "vol": 0.85, "floor": 5.0,   "seed_offset": 13},
 }
 
-# Higher timeframe: when primary is 1h → HTF is 4h; when primary is 4h → HTF is 1d
-HTF_MAP = {"1h": "4h", "4h": "1d"}
+# Higher timeframe mapping:
+#   15m → 4h  (user requested: 15m charts always confirm against 4h)
+#   1h  → 4h
+#   4h  → 1d
+HTF_MAP = {"15m": "4h", "1h": "4h", "4h": "1d"}
 RESAMPLE_RULE = {"4h": "4h", "1d": "1D"}
 
 
@@ -95,9 +98,9 @@ def generate_synthetic(symbol: str = "ETH/USDT",
         date_to = datetime.now()
 
     days = max(10, (date_to - date_from).days + 1)
-    freq_map = {"1h": 1, "4h": 4, "1d": 24}
+    freq_map = {"15m": 0.25, "1h": 1, "4h": 4, "1d": 24}
     hours_per_candle = freq_map.get(primary_tf, 1)
-    n_candles = (days * 24) // hours_per_candle
+    n_candles = int((days * 24) / hours_per_candle)
 
     dt = hours_per_candle / (24 * 365)
     base_vol = profile["vol"]
@@ -124,7 +127,7 @@ def generate_synthetic(symbol: str = "ETH/USDT",
         ret = (drift - 0.5 * vol**2) * dt + vol * np.sqrt(dt) * np.random.randn()
         prices.append(max(floor, prices[-1] * np.exp(ret)))
 
-    timestamps = [date_from + timedelta(hours=i * hours_per_candle) for i in range(n_candles)]
+    timestamps = [date_from + timedelta(minutes=int(hours_per_candle * 60 * i)) for i in range(n_candles)]
     rows = []
     for i, (ts, close) in enumerate(zip(timestamps, prices)):
         nf = np.random.uniform(0.003, 0.012)

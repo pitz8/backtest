@@ -20,6 +20,7 @@ from backtest import (
     TradeDirection, TradeStatus,
 )
 from data import fetch_data, HTF_MAP
+from bot_exporter import export_bot
 
 # ─── Page config ─────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -199,18 +200,18 @@ with st.sidebar:
     sh("ASSET & TIMEFRAME")
     symbol     = st.selectbox("Asset", ["ETH/USDT","BTC/USDT","SOL/USDT"],
                                format_func=lambda x: f"{ASSET_LABELS[x]}  ({x})")
-    primary_tf = st.selectbox("Primary timeframe", ["1h","4h"])
+    primary_tf = st.selectbox("Primary timeframe", ["15m", "1h","4h"])
     htf_label  = HTF_MAP.get(primary_tf, "4h")
     st.caption(f"Confirmation TF: **{htf_label}**")
 
     sh("DATE RANGE")
     c1, c2 = st.columns(2)
-    with c1: date_from = st.date_input("From", value=date(2024,1,1),
-                                        max_value=date.today()-timedelta(days=5))
-    with c2: date_to   = st.date_input("To",   value=date(2025,1,1), max_value=date.today())
+    with c1: date_from = st.date_input("From", value=date(2026,3,1),
+                                        max_value=date.today()-timedelta(days=1))
+    with c2: date_to   = st.date_input("To",   value=date(2026,3,20), max_value=date.today())
     if date_from >= date_to:
         st.error("'From' must be before 'To'")
-    use_synthetic = st.checkbox("Use synthetic data (no API)", value=True)
+    use_synthetic = st.checkbox("Use synthetic data (no API)", value=False)
 
     sh("TRADE SIZING")
     trade_size     = st.number_input(f"Size ({ASSET_LABELS.get(symbol,'COIN')})",
@@ -246,21 +247,21 @@ with st.sidebar:
     sh("🟢  LONG SETTINGS", "sh-long")
     st.markdown('<div class="dir-panel-long">', unsafe_allow_html=True)
 
-    long_min_score  = st.slider("Min signal score (LONG)",  1.0, 12.0, 4.0, 0.5, key="l_ms")
+    long_min_score  = st.slider("Min signal score (LONG)",  1.0, 12.0, 7.5, 0.5, key="l_ms")
     long_rsi_p      = st.slider(f"RSI {primary_tf} oversold <",  10, 50, 35, key="l_rsi_p")
     long_rsi_h      = st.slider(f"RSI {htf_label} oversold <",   15, 55, 40, key="l_rsi_h")
     long_srsi       = st.slider("StochRSI oversold <",  5, 45, 20, key="l_srsi")
     long_adx        = st.slider("Min ADX (LONG)", 0, 50, 20, key="l_adx")
 
     st.markdown("**TP / SL**")
-    long_use_atr    = st.checkbox("ATR-based TP/SL", value=True, key="l_atr")
+    long_use_atr    = st.checkbox("ATR-based TP/SL", value=False, key="l_atr")
     if long_use_atr:
         long_atr_tp = st.slider("TP ATR mult", 0.5, 6.0, 2.0, 0.1, key="l_tp")
         long_atr_sl = st.slider("SL ATR mult", 0.3, 3.0, 1.0, 0.1, key="l_sl")
         long_ftp = long_fsl = 0.0
     else:
-        long_ftp    = st.slider("TP %", 0.5, 15.0, 3.0, 0.1, key="l_ftp")
-        long_fsl    = st.slider("SL %", 0.3,  8.0, 1.5, 0.1, key="l_fsl")
+        long_ftp    = st.slider("TP %", 0.1, 15.0, 1.2, 0.1, key="l_ftp")
+        long_fsl    = st.slider("SL %", 0.1,  8.0, 3.0, 0.1, key="l_fsl")
         long_atr_tp = long_atr_sl = 0.0
 
     st.markdown("**Partial TP**")
@@ -273,7 +274,7 @@ with st.sidebar:
         long_ptp_pct = 50; long_ptp_mult = 1.0; long_move_sl = False
 
     st.markdown("**Cross requirement**")
-    long_req_gc     = st.checkbox("Require Golden Cross to open LONG", value=False, key="l_req_gc",
+    long_req_gc     = st.checkbox("Require Golden Cross to open LONG", value=True, key="l_req_gc",
                                    help="If checked, LONGs only open when in a Golden Cross regime")
     st.markdown('</div>', unsafe_allow_html=True)
 
@@ -283,21 +284,21 @@ with st.sidebar:
     sh("🔴  SHORT SETTINGS", "sh-short")
     st.markdown('<div class="dir-panel-short">', unsafe_allow_html=True)
 
-    short_min_score = st.slider("Min signal score (SHORT)", 1.0, 12.0, 4.0, 0.5, key="s_ms")
+    short_min_score = st.slider("Min signal score (SHORT)", 1.0, 12.0, 7.5, 0.5, key="s_ms")
     short_rsi_p     = st.slider(f"RSI {primary_tf} overbought >", 50, 90, 65, key="s_rsi_p")
     short_rsi_h     = st.slider(f"RSI {htf_label} overbought >",  45, 85, 60, key="s_rsi_h")
     short_srsi      = st.slider("StochRSI overbought >", 55, 95, 80, key="s_srsi")
     short_adx       = st.slider("Min ADX (SHORT)", 0, 50, 20, key="s_adx")
 
     st.markdown("**TP / SL**")
-    short_use_atr   = st.checkbox("ATR-based TP/SL", value=True, key="s_atr")
+    short_use_atr   = st.checkbox("ATR-based TP/SL", value=False, key="s_atr")
     if short_use_atr:
         short_atr_tp = st.slider("TP ATR mult", 0.5, 6.0, 1.8, 0.1, key="s_tp")
         short_atr_sl = st.slider("SL ATR mult", 0.3, 3.0, 1.0, 0.1, key="s_sl")
         short_ftp = short_fsl = 0.0
     else:
-        short_ftp    = st.slider("TP %", 0.5, 15.0, 2.5, 0.1, key="s_ftp")
-        short_fsl    = st.slider("SL %", 0.3,  8.0, 1.5, 0.1, key="s_fsl")
+        short_ftp    = st.slider("TP %", 0.1, 15.0, 1.2, 0.1, key="s_ftp")
+        short_fsl    = st.slider("SL %", 0.1,  8.0, 3.0, 0.1, key="s_fsl")
         short_atr_tp = short_atr_sl = 0.0
 
     st.markdown("**Partial TP**")
@@ -310,7 +311,7 @@ with st.sidebar:
         short_ptp_pct = 50; short_ptp_mult = 1.0; short_move_sl = False
 
     st.markdown("**Cross requirement**")
-    short_req_dc    = st.checkbox("Require Death Cross to open SHORT", value=False, key="s_req_dc",
+    short_req_dc    = st.checkbox("Require Death Cross to open SHORT", value=True, key="s_req_dc",
                                    help="If checked, SHORTs only open when in a Death Cross regime")
     st.markdown('</div>', unsafe_allow_html=True)
 
@@ -822,6 +823,8 @@ if res:
     with tab6:
         st.markdown("### ⬇️ Export Options")
         st.markdown("---")
+
+        # ── Row 1: setup TXT + trades CSV ─────────────────────────────────────
         ec1,ec2=st.columns(2)
 
         with ec1:
@@ -862,6 +865,8 @@ if res:
             st.markdown('</div>', unsafe_allow_html=True)
 
         st.markdown("---")
+
+        # ── Row 2: summary stats CSV ───────────────────────────────────────────
         st.markdown("#### 📈 Summary Statistics — CSV")
         sdf=pd.DataFrame([{"Asset":rsym,"Primary TF":rtf,"Confirm TF":rhtf,
             "Date From":str(rdfrom),"Date To":str(rdto),
@@ -870,6 +875,72 @@ if res:
                            data=sdf.to_csv(index=False).encode("utf-8"),
                            file_name=f"stats_{rsym.replace('/','_')}_{rtf}_{rdfrom}_{rdto}.csv",
                            mime="text/csv")
+
+        st.markdown("---")
+
+        # ── Row 3: Trading Bot export ──────────────────────────────────────────
+        st.markdown("#### 🤖 Export as Trading Bot (Python)")
+        st.markdown(
+            '<div class="export-box">',
+            unsafe_allow_html=True,
+        )
+
+        bot_cols = st.columns([2, 1])
+        with bot_cols[0]:
+            st.markdown(
+                "Generates a **self-contained Python trading bot** with your exact strategy "
+                "baked in. The bot connects to Binance via `ccxt`, fetches live candles, "
+                "computes all indicators identically to the backtester, scores signals, "
+                "and manages positions — including partial TP, SL-to-entry, and intra-candle "
+                "high/low TP/SL detection."
+            )
+            st.markdown(
+                "**Features of the exported bot:**\n"
+                "- ✅ Exact indicator logic (RSI · MACD · BB · EMA · StochRSI · ADX · OBV · Golden/Death Cross)\n"
+                "- ✅ Split LONG/SHORT config with independent TP/SL & partial TP\n"
+                "- ✅ Intra-candle high/low TP & SL detection (same as backtester)\n"
+                "- ✅ Conservative SL priority when both SL & TP touched on same candle\n"
+                "- ✅ State persisted to `bot_state.json` (survives restarts)\n"
+                "- ✅ `DRY_RUN = True` mode (no real orders) for safe testing\n"
+                "- ✅ Timestamped log file + console output\n"
+                "- ✅ Runs in a loop, sleeps until next candle close"
+            )
+
+        with bot_cols[1]:
+            st.markdown("**Quick start:**")
+            asset_lower = rsym.split("/")[0].lower()
+            bot_fname   = f"{asset_lower}_bot_{rtf}.py"
+            st.code(
+                f"pip install ccxt pandas numpy\n"
+                f"# Edit API keys in {bot_fname}\n"
+                f"# Set DRY_RUN = True first!\n"
+                f"python {bot_fname}",
+                language="bash",
+            )
+            st.markdown(
+                '<div style="background:#1f1a0d;border:1px solid #3a300a;border-radius:6px;'
+                'padding:10px 14px;margin-top:8px;font-size:0.8rem;color:#f59e0b;">'
+                '⚠️ <strong>Always test with DRY_RUN = True</strong> and on a '
+                'testnet before using real funds. Past backtest results do not '
+                'guarantee live performance.'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+
+        # Generate bot code
+        bot_code = export_bot(cfg, rsym, rtf)
+        st.download_button(
+            label=f"⬇ Download {bot_fname}",
+            data=bot_code.encode("utf-8"),
+            file_name=bot_fname,
+            mime="text/x-python",
+            use_container_width=True,
+        )
+
+        with st.expander(f"Preview {bot_fname}  ({len(bot_code.splitlines())} lines)"):
+            st.code(bot_code, language="python")
+
+        st.markdown('</div>', unsafe_allow_html=True)
 
 else:
     st.markdown("""
